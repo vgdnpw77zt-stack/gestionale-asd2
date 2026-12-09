@@ -6,8 +6,8 @@ from copy import deepcopy
 
 ORIGIN = "https://bodymindaerialstudio.life"
 HOME_TITLE = "Danza Aerea e Cerchio Aereo ad Aprilia | BodyMind Aerial Studio"
-HOME_DESCRIPTION = ("Scopri BodyMind ad Aprilia: corsi di danza aerea, cerchio e tessuti "
-                    "per ragazze e donne, Kids & Junior, allenamento e performance. Prenota una prova.")
+HOME_DESCRIPTION = ("BodyMind Aprilia: danza aerea, cerchio e tessuti per ragazze e donne. "
+                    "Argento agli Internazionali CSEN 2026. Scopri i corsi e prenota una prova.")
 OLD_HOME_TITLE = "BodyMind Aerial Studio | Danza Aerea ad Aprilia"
 OLD_HOME_DESCRIPTION = ("BodyMind Aerial Studio ad Aprilia: danza aerea, tessuti, cerchio, "
                         "corsi Kids & Junior e percorsi performance.")
