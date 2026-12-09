@@ -48,7 +48,7 @@ async def test_one(browser,w,h,mobile):
   assert metrics["film"]["poster"]=="/seed-media/gallery5?v=9"
   assert metrics["family"]>=2,("Area Famiglie navigation lost",w)
   assert len(metrics["originalImgs"])==3,("Original gallery count changed",w)
-  assert all("/seed-media/gallery" in s for s in metrics["originalImgs"]),("Gallery replaced",w,metrics["originalImgs"])
+  assert all(("/seed-media/gallery" in s or "/static/media/bodymind-competition-double.webp" in s) for s in metrics["originalImgs"]),("Original approved course photos replaced",w,metrics["originalImgs"])
   assert any("atto-unico.css" in s for s in metrics["css"])
   assert not any(("site.css" in s or "sunrise.css" in s) for s in metrics["css"]),("Old CSS stack still loading",w)
   assert await page.locator(".act").count()==3 and await page.locator("#training,#competition,#show").count()==3
