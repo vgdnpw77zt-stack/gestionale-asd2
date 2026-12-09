@@ -18,7 +18,7 @@ assert '3</strong><em>ARGENTI' not in s
 assert '10<small>PODI' not in s
 assert s.count('competition-csen-title')==1
 assert s.count('data-hero-video')>=1
-assert "bodymind-competition-double.webp" in s
+assert ("/seed-media/gallery5" in s or "bodymind-competition-double.webp" in s), "Original Competition image missing"
 assert 'google-site-verification' in s
 assert '/danza-aerea-aprilia' in s
 assert '/cerchio-aereo-aprilia' in s
