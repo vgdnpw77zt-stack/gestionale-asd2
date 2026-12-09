@@ -1,0 +1,26 @@
+name: BodyMind CSEN — Fast Flask Smoke
+on:
+  push:
+    branches: [bodymind-site-csen-argento-20261209]
+    paths:
+      - 'site/templates/index.html'
+      - 'site/static/atto-unico.css'
+      - 'site/seo_pages.py'
+      - 'qa/csen_2026_smoke.py'
+      - '.github/workflows/csen-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install exact app dependencies
+        run: pip install -r site/requirements.txt
+      - name: Test real Flask render, metadata and routes
+        run: python qa/csen_2026_smoke.py
