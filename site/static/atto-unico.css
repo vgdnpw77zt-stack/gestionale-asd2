@@ -563,3 +563,42 @@ footer{display:grid;grid-template-columns:auto 1fr auto;gap:25px;align-items:cen
  .footer-local-search p{font-size:11px}
  .footer-local-search a{font-size:11px;line-height:1.4}
 }
+
+/* CSEN 2026: dedicated editorial recognition, separate from the cumulative palmarès.
+   Real result only; no fabricated category, names, photos or claims. */
+.competition-csen{
+ position:relative;isolation:isolate;width:100%;min-width:0;
+ margin-top:20px;padding:24px clamp(17px,2.4vw,32px) 25px;
+ border:1px solid rgba(151,91,104,.32);
+ background:linear-gradient(130deg,#FFF9F2 0%,#F7EDE4 55%,#EAD8D0 100%);
+ color:#35202A;box-shadow:0 12px 24px rgba(58,29,44,.075);
+}
+.competition-csen:before{
+ content:"";position:absolute;left:0;top:0;bottom:0;width:4px;
+ background:linear-gradient(#D8B8C2,#846072,#C595A1);
+}
+.competition-csen-kicker{
+ display:block;color:#945F70;font-size:10px;font-weight:800;
+ letter-spacing:.14em;line-height:1.55;text-transform:uppercase;
+}
+.competition-csen-title{
+ display:flex;align-items:center;gap:14px;
+ margin:14px 0 11px;
+}
+.competition-csen-icon{font-size:clamp(35px,3.8vw,54px);line-height:1;flex:none}
+.competition-csen-title strong{
+ display:block;font:italic 600 clamp(28px,3.35vw,47px)/.93 var(--serif);
+ letter-spacing:-.025em;color:#6D3D54;overflow-wrap:normal;
+}
+.competition-csen p{
+ max-width:42ch;color:#5B434D!important;
+ font-size:clamp(12px,1.05vw,14px)!important;
+ line-height:1.65!important;margin:0;
+}
+@media(max-width:600px){
+ .competition-csen{margin-top:17px;padding:19px 17px 20px}
+ .competition-csen-kicker{font-size:9px;letter-spacing:.1em}
+ .competition-csen-title{gap:10px;margin:12px 0 9px}
+ .competition-csen-icon{font-size:34px}
+ .competition-csen-title strong{font-size:clamp(27px,7vw,35px)}
+}
