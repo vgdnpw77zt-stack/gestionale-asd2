@@ -39,9 +39,10 @@ async def check_page(browser,width,height):
     assert state["scrollWidth"]<=width+2,(width,"horizontal overflow",state)
     assert "11 podi" in state["aria"] and "4 d’argento" in state["aria"],(width,state)
     assert len(state["strip"])==2 and all("4ARGENTI" in t.replace(" ","") and "11 podi" in t and "Internazionali CSEN" in t for t in state["strip"]),(width,state["strip"])
-    assert "11 PODI" in state["totals"] and "4 argenti" in state["totals"],(width,state["totals"])
+    assert "11PODI" in state["totals"].replace(" ","") and "4 argenti" in state["totals"],(width,state["totals"])
     assert "11 podi" in state["palmaresAria"] and "4 argenti" in state["palmaresAria"]
     assert EXPECTED in state["headline"] and "2026" in state["label"],(width,state)
+    assert "Chiara Testa" in await page.locator(".competition-csen p").inner_text() and "Virginia D’Angelo" in await page.locator(".competition-csen p").inner_text(),(width,"attribution missing")
     assert state["csenCount"]==1,(width,"spotlight duplicated")
     assert state["spotlightLeft"]>=-2 and state["spotlightRight"]<=width+2,(width,"spotlight clipped",state)
     assert "linear-gradient" in state["spotlightBg"],(width,"spotlight visual lost")
