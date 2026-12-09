@@ -126,6 +126,7 @@ def organization_jsonld(c):
                ORIGIN+"/seed-media/gallery5?v=9",
                ORIGIN+"/seed-media/gallery6?v=9"],
       "description":"Associazione sportiva dilettantistica di danza aerea, cerchio aereo e tessuti ad Aprilia.",
+      "award":"Argento agli Internazionali CSEN 2026: Chiara Testa e Virginia D’Angelo, doppio al cerchio aereo",
       "sameAs":["https://www.instagram.com/bodymind.aerialstudio/"],
       "areaServed":{"@type":"City","name":"Aprilia"},
       "knowsAbout":["Danza aerea","Cerchio aereo","Aerial hoop","Tessuti aerei",
