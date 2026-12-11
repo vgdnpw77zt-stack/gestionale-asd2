@@ -141,4 +141,21 @@ class LedgerTests(unittest.TestCase):
         self.assertNotIn('Ada',str(d))
     def test_invalid_filter(self):
         self.assertNotIn('id="bmbl-detail"',self.html(detail='in:invalid'))
+class LoginTenantTests(unittest.TestCase):
+    def test_existing_form_preserved(self):
+        original='<form method="post" action="/login"><input type="hidden" name="csrf_token" value="test"><select name="tenant" required><option value="">Seleziona ASD / tenant</option><option value="example">Example ASD</option></select><input name="user"><input type="password" name="password"></form>'
+        updated=a.login_tenant_listbox(original)
+        self.assertIn('size="2"',updated)
+        self.assertIn('name="tenant" required',updated)
+        self.assertIn('<option value="example">Example ASD</option>',updated)
+        self.assertIn('name="csrf_token" value="test"',updated)
+        self.assertIn('action="/login"',updated)
+        self.assertNotIn('selected',updated)
+        self.assertEqual(updated,a.login_tenant_listbox(updated))
+    def test_non_login_unmodified(self):
+        original='<form><select name="tenant"><option value="">Choose</option><option value="x">Example</option></select></form>'
+        self.assertEqual(original,a.login_tenant_listbox(original))
+    def test_only_existing_tenants(self):
+        original='<form><select name="tenant" required><option value="">Choose</option></select><input type="password"></form>'
+        self.assertEqual(original,a.login_tenant_listbox(original))
 if __name__=='__main__':unittest.main()
