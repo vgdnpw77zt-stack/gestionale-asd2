@@ -139,6 +139,22 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(oct['uscite']['bonifico'],'700.00')
         self.assertEqual(d['abbinamenti_forti'],0)
         self.assertNotIn('Ada',str(d))
+    def test_unpaginated_detail_preserves_all_rows_and_counts(self):
+        self.c.execute('PRAGMA query_only=OFF')
+        self.c.execute("INSERT INTO pagamenti VALUES(7,1,70,'contanti','mensile',12,2026,'2026-12-01','pagato')")
+        self.c.execute("INSERT INTO pagamenti VALUES(8,2,70,'contanti','mensile',12,2026,'2026-12-02','pagato')")
+        self.c.execute("INSERT INTO pagamenti VALUES(9,3,70,'contanti','mensile',12,2026,'2026-12-03','pagato')")
+        self.c.execute('PRAGMA query_only=ON')
+        self.before=self.c.total_changes
+        d=self.detail(self.html('2026-12','in:contanti'))
+        self.assertIn('210,00 €',d)
+        self.assertIn('3 registrazioni',d)
+        self.assertIn('Atlete distinte collegate: <strong>3</strong>',d)
+        self.assertIn('3 × 70,00 € = 210,00 €',d)
+        self.assertEqual(d.count('class="bmbl-ledger-entry"'),3)
+        self.assertNotIn('<table',d)
+        for name in ('Esempio Ada','Prova Bea','Altro Celia'):
+            self.assertIn(name,d)
     def test_invalid_filter(self):
         self.assertNotIn('id="bmbl-detail"',self.html(detail='in:invalid'))
 class LoginTenantTests(unittest.TestCase):
