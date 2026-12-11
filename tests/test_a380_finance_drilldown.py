@@ -113,6 +113,16 @@ class LedgerTests(unittest.TestCase):
         self.assertIn('Data non indicata',d)
     def test_dates_sorted_chronologically(self):
         self.assertEqual(a._ledger_payment_date({'id':1},{1:['30/09/2026','02/10/2026']}),'02/10/2026')
+    def test_complete_audit_csv(self):
+        import csv,io
+        data=a.ledger_audit_csv(self.c)
+        rows=list(csv.DictReader(io.StringIO(data.lstrip('\ufeff')),delimiter=';'))
+        self.assertEqual(len(rows),10)
+        self.assertTrue(any(x['Registro']=='Pagamento' and x['Stato contabile']=='Non attivo' for x in rows))
+        self.assertTrue(any(x['Nominativo']=='Esempio Ada' and x['Competenza']=='2026-09' for x in rows))
+        self.assertTrue(any(x['Registro']=='Uscita' and x['Giustificativo presente']=='Sì' for x in rows))
+        self.assertTrue(any(x['Stato contabile']=='Non classificato: verificare' for x in rows))
+        self.assertTrue(any(x['Stato contabile']=='Collegato: non sommare' for x in rows))
     def test_invalid_filter(self):
         self.assertNotIn('id="bmbl-detail"',self.html(detail='in:invalid'))
 if __name__=='__main__':unittest.main()
