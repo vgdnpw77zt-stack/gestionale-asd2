@@ -634,8 +634,11 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
             if not match(method):return
             amount=val(record.get('importo'))
             rows.append((str(date or ''),kind,amount,
-                '<tr><td>'+fmt_date(date)+'</td><td>'+h(kind)+' · '+h(source)+' #'+str(int(record['id']))+'</td><td>'+h(person)+
-                '</td><td>'+h(str(reason or '—'))+'</td><td>'+h(method)+'</td><td>'+money(amount)+'</td><td>'+reference+'</td></tr>'))
+                '<article class="bmbl-ledger-entry" data-record-id="'+str(int(record['id']))+'"><div class="bmbl-ledger-head"><strong>'+h(person if person!='—' else str(reason or source))+
+                '</strong><strong>'+money(amount)+'</strong></div><div>'+fmt_date(date)+' · '+h(method)+'</div><div>'+h(str(reason or '—'))+
+                '</div><small>'+h(kind)+' · '+h(source)+' #'+str(int(record['id']))+' · '+reference+'</small></article>', 
+                int(record.get('tesserato_id') or 0) if source=='Pagamento' else 0,
+                str(reason or '').casefold()))
         if direction in ('in','net'):
             for p in pays:
                 competence=(str(p.get('mese') or '')+'/'+str(p.get('anno') or '')) if p.get('mese') and p.get('anno') else '—'
@@ -649,7 +652,12 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
                     '<a href="/pagamenti/uscite?modifica='+str(int(x['id']))+'">Apri uscita e giustificativo</a>')
             for m in manual_o:
                 record('Uscita','Movimento manuale',m,m.get('data'),outflow_method(m),'—',m.get('descrizione'),'ID #'+str(int(m['id'])))
-        rows.sort(key=lambda x:x[0],reverse=True)
+        rows.sort(key=lambda x:_ledger_date_key(x[0]),reverse=True)
+        from collections import Counter
+        distinct_people=len({x[4] for x in rows if x[4] and x[1]=='Entrata'})
+        denominations=Counter((('Iscrizioni' if 'iscri' in x[5] or 'tesserament' in x[5] else 'Mensilità' if any(k in x[5] for k in ('mensil','quota','retta')) else 'Altri incassi'),x[2]) for x in rows if x[1]=='Entrata')
+        breakdown=''.join('<li>'+h(cat)+': '+str(n)+' × '+money(amount)+' = '+money(amount*n)+'</li>' for (cat,amount),n in sorted(denominations.items()))
+        count_note=('<p>Atlete distinte collegate: <strong>'+str(distinct_people)+'</strong> · '+str(sum(1 for x in rows if x[1]=='Entrata' and not x[4]))+' entrate senza anagrafica collegata.</p><ul>'+breakdown+'</ul>') if direction in ('in','net') else ''
         detail_in=sum((x[2] for x in rows if x[1]=='Entrata'),ZERO)
         detail_out=sum((x[2] for x in rows if x[1]=='Uscita'),ZERO)
         detail_total=detail_in if direction=='in' else detail_out if direction=='out' else detail_in-detail_out
@@ -657,9 +665,9 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
            ' · '+h('Tutto lo storico' if historical else period)+' · '+h(detail_channel or 'tutti i metodi')+'</h2>'+
            '<p><strong>'+money(detail_total)+'</strong> · '+str(len(rows))+' registrazioni</p>'+
            '<p>Entrate '+money(detail_in)+' · Uscite '+money(detail_out)+'</p>'+
-           '<div class="bmbl-scroll"><table class="bmbl-detail-table"><thead><tr><th>Data</th><th>Origine</th><th>Nominativo</th><th>Causale / competenza</th><th>Metodo</th><th>Importo</th><th>Riferimento</th></tr></thead><tbody>'+
-           (''.join(x[3] for x in rows) or '<tr><td colspan="7">Nessun movimento</td></tr>')+
-           '</tbody></table></div><p><a href="/owner/bilanci?mese='+h(period)+'">Chiudi dettaglio</a></p></section>')
+           +count_note+'<p class="bmbl-dim">Elenco completo: tutte le registrazioni sono visibili senza paginazione.</p>'+
+           '<div class="bmbl-ledger-list">'+(''.join(x[3] for x in rows) or '<p>Nessun movimento</p>')+
+           '</div><p><a href="/owner/bilanci?mese='+h(period)+'">Chiudi dettaglio</a></p></section>')
     # Keep cash-date and quota competence visibly separate. Historical records
     # are never silently moved into another cash month to make figures match.
     competence_pay=[p for p in valid_pay if _ledger_competence(p) and (period=='tutto' or _ledger_competence(p)==period)]
@@ -714,6 +722,7 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
       '.bmbl section{background:#0f283d;border:1px solid #456983;border-radius:14px;margin:16px 0;padding:16px}'
       '.bmbl table{border-collapse:collapse;width:100%}.bmbl td,.bmbl th{text-align:left;vertical-align:top;border-bottom:1px solid #35546c;padding:10px;overflow-wrap:anywhere}'
       '.bmbl .bmbl-scroll{overflow-x:auto}.bmbl .bmbl-scroll table{min-width:640px}'
+      '.bmbl-ledger-list{display:grid;gap:8px}.bmbl-ledger-entry{border:1px solid #456983;border-radius:10px;padding:12px;background:#19364e;line-height:1.55}.bmbl-ledger-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.bmbl-ledger-entry small{color:#cbdfea;overflow-wrap:anywhere}'
       '.bmbl-notice{line-height:1.6;border:1px solid #677785;border-radius:12px;padding:12px;background:#1b3346}'
       '.bmbl input,.bmbl select,.bmbl button{padding:10px;border-radius:9px;font:inherit}'
       '.bmbl p{line-height:1.55}.bmbl .bmbl-dim{color:#b7ccda;font-size:.92em}'
