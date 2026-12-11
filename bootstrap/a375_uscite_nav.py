@@ -14,6 +14,38 @@ def euro(v):
     except Exception:return '—'
 
 
+def login_tenant_listbox(page):
+    """Render the existing tenant options inline, not in an OS popup.
+    Keep the original form, option values, field name, validation and CSRF.
+    No preselection, login bypass, tenant enumeration or new endpoint.
+    """
+    def form_patch(form_match):
+        form=form_match.group(0)
+        if not re.search(r'<input\b[^>]*\btype\s*=\s*(?:"password"|\'password\'|password\b)',form,re.I):
+            return form
+        def select_patch(match):
+            opening, options, closing=match.groups()
+            if not (re.search(r'\b(?:name|id)\s*=\s*["\']?[\w-]*tenant[\w-]*',opening,re.I)
+                    or re.search(r'Seleziona\s+ASD\s*/\s*tenant',options,re.I)):
+                return match.group(0)
+            if re.search(r'\bmultiple(?:\s|=|>)',opening,re.I) or 'data-bm383' in opening:
+                return match.group(0)
+            count=len(re.findall(r'<option\b',options,re.I))
+            if count<2:return match.group(0)
+            opening=re.sub(r'\s+size\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)','',opening,flags=re.I)
+            # Inline listbox works on streamed Chromium without native dropdown overlays.
+            style='height:auto!important;min-height:84px!important;max-height:220px!important;appearance:auto!important;overflow-y:auto!important;'
+            existing=re.search(r'\bstyle\s*=\s*(["\'])(.*?)\1',opening,re.I|re.S)
+            if existing:
+                opening=opening[:existing.start(2)]+existing.group(2).rstrip(';')+';'+style+opening[existing.end(2):]
+            else:
+                opening=opening[:-1]+' style="'+style+'">'
+            opening=opening[:-1]+' size="'+str(min(count,5))+'" data-bm383="tenant-inline">'
+            return '<p style="font-size:13px;margin:6px 0;color:inherit">Seleziona la tua ASD direttamente nell’elenco:</p>'+opening+options+closing
+        return re.sub(r'(<select\b[^>]*>)(.*?)(</select\s*>)',select_patch,form,flags=re.I|re.S)
+    return re.sub(r'<form\b[^>]*>.*?</form\s*>',form_patch,page,flags=re.I|re.S)
+
+
 def nav_html(page,path):
     # Only the navigation inside the original, authenticated administrator shell.
     match=re.search(r'<aside\b[^>]*\bid=["\']app-sidebar["\'][^>]*>',page,re.I)
@@ -994,6 +1026,21 @@ def install(app):
             return response
         finally:
             if conn is not None:conn.close()
+
+    @app.after_request
+    def login_tenant_inline(response):
+        if request.method not in ('GET','POST') or response.status_code not in (200,400,401,403) or response.mimetype!='text/html' or response.direct_passthrough:
+            return response
+        # The public login form itself decides which tenants are available.
+        if request.path.rstrip('/') not in ('','/login','/accesso'):return response
+        old=response.get_data(as_text=True)
+        new=login_tenant_listbox(old)
+        if new!=old:
+            response.set_data(new)
+            response.headers.pop('ETag',None)
+            response.headers['Cache-Control']='private, no-store'
+            response.headers['X-BodyMind-Login']='A383-inline-tenant'
+        return response
 
     @app.after_request
     def navigation(response):
