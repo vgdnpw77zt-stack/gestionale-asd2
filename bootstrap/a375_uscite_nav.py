@@ -53,12 +53,107 @@ def pending_movements(conn):
         if int(x['id']) not in mapped or int(x['auto_generato'])!=0]
 
 
+def _expense_mirror_matches(movements, expenses):
+    """Match excluded ledger rows only, never add or delete cash movements."""
+    from collections import Counter
+    import unicodedata
+    def tokens(value):
+        norm=unicodedata.normalize('NFKD',str(value or '').casefold())
+        norm=''.join(c for c in norm if not unicodedata.combining(c))
+        stop={'uscita','spesa','compenso','bonifico','pagamento','collaboratore','collaboratrice','sportivo','sportiva','mese','mensile','affitto','ottobre','novembre','settembre','dicembre','registrazione','movimento','tecnico','rimborso','saldo'}
+        return {x for x in re.findall(r'[a-z]{3,}',norm) if x not in stop}
+    def key(x):
+        date=_ledger_date_key(x.get('data'))
+        return date,Decimal(str(x.get('importo') or 0)).quantize(Decimal('0.01'))
+    eligible=[m for m in movements if str(m.get('tipo') or '').lower() in ('uscita','spesa','expense') and key(m)[0][2]>0 and key(m)[1]>0]
+    counts=Counter(key(m) for m in eligible)
+    results={}
+    for m in eligible:
+        k=key(m)
+        candidates=[x for x in expenses if key(x)==k]
+        if counts[k]!=1 or len(candidates)!=1:continue
+        x=candidates[0]
+        if not (tokens(m.get('descrizione')) & tokens(x.get('descrizione'))):continue
+        if not x.get('metodo'):continue
+        results[int(m['id'])]=x
+    return results
+
+
+def _monthly_finance_diagnostic(conn):
+    """Anonymous monthly totals; never logs names, descriptions, IDs or receipts."""
+    from collections import defaultdict, Counter
+    from asd_app.bodymind_a237_finance_truth import payment_active,payment_channel
+    from asd_app.bodymind_a253_manual import methods
+    def amt(x):return Decimal(str(x.get('importo') or 0)).quantize(Decimal('0.01'))
+    def method(x):return payment_channel(x.get('metodo_pagamento',x.get('metodo')))
+    def cat(x):
+        c=str(x.get('causale') or x.get('descrizione') or '').casefold()
+        if 'iscri' in c or 'tesserament' in c:return 'iscrizione'
+        if 'mensil' in c or 'quota' in c or 'retta' in c:return 'quota'
+        return 'altro'
+    periods={}
+    linked=_ledger_linked_dates(conn)
+    payments=[dict(x) for x in conn.execute('SELECT * FROM pagamenti') if payment_active(dict(x))]
+    expenses=[dict(x) for x in conn.execute('SELECT * FROM bodymind_uscite') if amt(dict(x))>0]
+    mapped=methods(conn)
+    pending=pending_movements(conn)
+    mirrors=_expense_mirror_matches(pending,expenses)
+    manual=[]
+    for row in conn.execute('SELECT * FROM movimenti WHERE pagamento_id IS NULL'):
+        m=dict(row)
+        if int(m.get('auto_generato') or 0) or int(m['id']) not in mapped:continue
+        manual.append(dict(m,metodo=mapped[int(m['id'])]))
+    def add(bucket,key,amount):
+        bucket[key]=bucket.get(key,Decimal('0'))+amount
+    for month in ('2026-09','2026-10','2026-11'):
+        cash={};competence={};out={};manual_in={};shift_in={};shift_out={};duplicates={}
+        dup=defaultdict(list)
+        for p in payments:
+            paid=_ledger_month(_ledger_payment_date(p,linked))
+            comp=_ledger_competence(p)
+            ch=method(p)
+            if paid==month:
+                add(cash,ch,amt(p));add(cash,ch+':'+cat(p),amt(p))
+                if comp and comp!=paid:add(shift_in,ch,amt(p))
+                if p.get('tesserato_id') and comp:
+                    dup[(p.get('tesserato_id'),comp,cat(p),ch,amt(p))].append(p)
+            if comp==month:
+                add(competence,ch,amt(p))
+                if paid!=comp:add(shift_out,ch,amt(p))
+        for group in dup.values():
+            if len(group)>1:
+                add(duplicates,method(group[0]),sum((amt(x) for x in group[1:]),Decimal('0')))
+        for x in expenses:
+            if _ledger_month(x.get('data'))==month:add(out,method(x),amt(x))
+        for m in manual:
+            if _ledger_month(m.get('data'))!=month:continue
+            kind=str(m.get('tipo') or '').lower()
+            if kind in ('entrata','incasso','income'):
+                add(cash,method(m),amt(m));add(manual_in,method(m),amt(m))
+            elif kind in ('uscita','spesa','expense'):add(out,method(m),amt(m))
+        periods[month]={k:{a:str(b) for a,b in v.items()} for k,v in
+            [('entrate',cash),('competenza',competence),('uscite',out),('manuali_entrata',manual_in),('competenza_altra_incassata',shift_in),('competenza_incassata_altrove_o_senza_data',shift_out),('possibili_doppi',duplicates)]}
+    return {'mesi':periods,'movimenti_in_verifica':len(pending),
+            'abbinamenti_forti':len(mirrors),
+            'totale_abbinato':str(sum((amt(x) for x in mirrors.values()),Decimal('0'))),
+            'abbinati_bonifico':sum(payment_channel(x.get('metodo'))=='bonifico' for x in mirrors.values())}
+
+
 def review_html(conn):
     missing=pending_movements(conn)
     expenses=[dict(x) for x in conn.execute(
        """SELECT id,data,descrizione,importo,metodo,allegato_nome FROM bodymind_uscite
        ORDER BY data DESC,id DESC LIMIT 300""")]
     total=sum((Decimal(str(x['importo'] or 0)) for x in expenses),Decimal('0'))
+    mirrors=_expense_mirror_matches(missing,expenses)
+    matched_rows=[]
+    for m in missing:
+        if int(m['id']) not in mirrors:continue
+        x=mirrors[int(m['id'])]
+        matched_rows.append('<li>'+e(str(m.get('data') or ''))+' · '+e(str(m.get('descrizione') or ''))+' · '+euro(m.get('importo'))+
+            ' — <a href="/pagamenti/uscite?modifica='+str(int(x['id']))+'">Uscita già registrata #'+str(int(x['id']))+
+            '</a> · '+e(str(x.get('metodo') or ''))+'</li>')
+    missing=[m for m in missing if int(m['id']) not in mirrors]
     rows=[]
     duplicate_count=0
     for x in missing:
@@ -101,6 +196,8 @@ def review_html(conn):
       +('<div class="scroll"><table '+table_css+'><thead><tr><th>Movimento</th><th>Data</th>'
         '<th>Descrizione</th><th>Importo</th><th>Verifica</th></tr></thead><tbody>'
         +''.join(rows)+'</tbody></table></div>' if missing else '')
+      +'</section><section><h2>Scritture tecniche abbinate: '+str(len(mirrors))+'</h2>'
+      +('<p>Abbinamento univoco per giorno, importo e descrizione compatibile. L’uscita documentata è conteggiata una sola volta; la prima nota originale resta conservata. Non certifica la banca.</p><ul>'+''.join(matched_rows)+'</ul>' if matched_rows else '<p>Nessun abbinamento univoco.</p>')
       +'</section><section><h2>Controllo tecnico facoltativo</h2>'
       '<p>Le uscite già documentate non richiedono un secondo pagamento né una nuova riconciliazione '
       'per essere conteggiate. Eventuali scritture tecniche restano visibili ai fini di audit, '
@@ -567,7 +664,10 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
             '</strong> · '+str(len(items))+' registrazioni</p><div class="bmbl-scroll"><table class="bmbl-detail-table"><thead><tr><th>Incasso</th><th>ID</th><th>Nominativo</th><th>Causale / competenza</th><th>Metodo</th><th>Importo</th><th>Date originali</th></tr></thead><tbody>'+
             (''.join(audit_rows) or '<tr><td colspan="7">Nessun movimento</td></tr>')+'</tbody></table></div></section>')
     warning_parts=[]
-    if unclassified:warning_parts.append(str(len(unclassified))+' movimento/i tecnici non classificati separati dagli incassi e dalle uscite ufficiali, senza conteggio aggiuntivo')
+    mirrors=_expense_mirror_matches(unclassified,expenses)
+    if mirrors:warning_parts.append(str(len(mirrors))+' scrittura/e tecniche abbinate a uscite già registrate, conteggiate una volta sola')
+    unresolved=[m for m in unclassified if int(m['id']) not in mirrors]
+    if unresolved:warning_parts.append(str(len(unresolved))+' movimento/i tecnici non classificati separati dagli incassi e dalle uscite ufficiali, senza conteggio aggiuntivo')
     if manual_duplicates:warning_parts.append(str(len(manual_duplicates))+' movimento/i manuale/i simili a giustificativi: possibili coincidenze da esaminare, mantenuti nel calcolo A237 senza cancellazioni')
     if any(len(d)>1 for d in linked.values()):warning_parts.append('Presenti pagamenti con più movimenti di entrata collegati: controllare la prima nota')
     warning='<p class="bmbl-notice">'+h('; '.join(warning_parts))+'. Nessun movimento è stato modificato.</p>' if warning_parts else ''
@@ -752,6 +852,8 @@ def install(app):
         if not current_total or not historical_total or current_total.group(0)!=historical_total.group(0):
             raise RuntimeError('Historical summary missing or changed with period selection')
         audit=_audit_channel_readonly(verify)
+        import json
+        print('BODYMIND A382 MONTHLY AGGREGATE '+json.dumps(_monthly_finance_diagnostic(verify),ensure_ascii=False),flush=True)
         if audit['canonical']['status']!='OK' or audit['mismatches']:
             raise RuntimeError('Bilanci totals do not match canonical accounting truth')
         # Cross-check the Operator's real athlete names and totals against A237.
