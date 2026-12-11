@@ -196,9 +196,28 @@ def _ledger_month(raw):
     return b.group(2)+'-'+b.group(1) if b else None
 
 
+def _ledger_date_key(raw):
+    s=str(raw or '').strip()
+    a=re.match(r'^(\d{4})[-/](\d{2})[-/](\d{2})',s)
+    if a:return tuple(int(x) for x in a.groups())
+    b=re.match(r'^(\d{2})/(\d{2})/(\d{4})',s)
+    if b:return (int(b.group(3)),int(b.group(2)),int(b.group(1)))
+    month=_ledger_month(s)
+    return (int(month[:4]),int(month[5:]),0) if month else (0,0,0)
+
+
+def _ledger_competence(payment):
+    try:
+        month=int(payment.get('mese') or 0)
+        year=int(payment.get('anno') or 0)
+        return f'{year:04d}-{month:02d}' if 1<=month<=12 and 1900<=year<=2200 else None
+    except (ValueError,TypeError):
+        return None
+
+
 def _ledger_payment_date(payment, linked):
     dates=linked.get(int(payment['id'])) or []
-    if dates:return max(dates)
+    if dates:return max(dates,key=_ledger_date_key)
     for field in ('data_pagamento','data_incasso','paid_at','data'):
         if _ledger_month(payment.get(field)):return str(payment[field])
     return None
@@ -475,6 +494,41 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
            '<div class="bmbl-scroll"><table class="bmbl-detail-table"><thead><tr><th>Data</th><th>Origine</th><th>Nominativo</th><th>Causale / competenza</th><th>Metodo</th><th>Importo</th><th>Riferimento</th></tr></thead><tbody>'+
            (''.join(x[3] for x in rows) or '<tr><td colspan="7">Nessun movimento</td></tr>')+
            '</tbody></table></div><p><a href="/owner/bilanci?mese='+h(period)+'">Chiudi dettaglio</a></p></section>')
+    # Keep cash-date and quota competence visibly separate. Historical records
+    # are never silently moved into another cash month to make figures match.
+    competence_pay=[p for p in valid_pay if _ledger_competence(p) and (period=='tutto' or _ledger_competence(p)==period)]
+    undated_pay=[p for p in valid_pay if not ym(pay_date(p))]
+    relevant_undated=[p for p in undated_pay if period=='tutto' or _ledger_competence(p)==period or not _ledger_competence(p)]
+    shifted_pay=[p for p in valid_pay if _ledger_competence(p) and ym(pay_date(p)) and _ledger_competence(p)!=ym(pay_date(p))
+                 and (period=='tutto' or period in (_ledger_competence(p),ym(pay_date(p))))]
+    conflicting_pay=[p for p in valid_pay if len({_ledger_date_key(d) for d in linked.get(int(p['id']),[])})>1
+                 and (period=='tutto' or period in (_ledger_competence(p),ym(pay_date(p))) or any(ym(d)==period for d in linked.get(int(p['id']),[])))]
+    def audit_sum(items):
+        return sum((val(p.get('importo')) for p in items),ZERO)
+    def audit_link(key,items,label):
+        return '<a href="'+h(detail_url('audit:'+key),quote=True)+'">'+h(label)+' · '+str(len(items))+' · '+money(audit_sum(items))+'</a>'
+    audit_box=('<section id="bmbl-date-audit"><h2>Controllo registrazioni e date</h2>'
+        '<p>Il bilancio di cassa usa la data di incasso; la competenza indica il mese della quota. Sono due viste diverse, non importi da sommare.</p>'
+        '<p>'+audit_link('competenza',competence_pay,'Quote registrate per competenza')+'</p>'
+        '<p>'+audit_link('senza_data',relevant_undated,'Pagamenti senza data di incasso riconosciuta')+'</p>'
+        '<p>'+audit_link('date_diverse',shifted_pay,'Competenza e incasso in mesi diversi')+'</p>'
+        '<p>'+audit_link('date_conflitto',conflicting_pay,'Pagamenti con più date contabili discordanti')+'</p>'
+        '<p>Le registrazioni senza data restano nello storico; quelle senza competenza sono visibili per data di incasso. Nessuna data viene inventata o modificata.</p>'
+        '<p><a href="/contabilita/verifica">Controllo movimenti tecnici e giustificativi</a></p></section>')
+    audit_groups={'competenza':('Quote per competenza',competence_pay),'senza_data':('Pagamenti senza data riconosciuta',relevant_undated),
+                  'date_diverse':('Competenza e incasso differenti',shifted_pay),'date_conflitto':('Date contabili discordanti',conflicting_pay)}
+    if direction=='audit' and detail_channel in audit_groups:
+        label,items=audit_groups[detail_channel]
+        audit_rows=[]
+        for p in items:
+            source_dates=', '.join(str(d) for d in linked.get(int(p['id']),[])) or '—'
+            fields=' · '.join(k+': '+str(p[k]) for k in ('data_pagamento','data_incasso','paid_at','data') if p.get(k)) or '—'
+            audit_rows.append('<tr><td>'+fmt_date(pay_date(p))+'</td><td>Pagamento #'+str(int(p['id']))+'</td><td>'+h(_ledger_person(p,athletes))+
+                '</td><td>'+h(str(p.get('causale') or 'Pagamento'))+' · '+h(_ledger_competence(p) or 'Competenza non indicata')+
+                '</td><td>'+h(inflow_method(p))+'</td><td>'+money(p['importo'])+'</td><td>'+h('Date prima nota: '+source_dates+' · '+fields)+'</td></tr>')
+        detail_html=('<section id="bmbl-detail"><h2>'+h(label)+' · '+h(period)+'</h2><p><strong>'+money(audit_sum(items))+
+            '</strong> · '+str(len(items))+' registrazioni</p><div class="bmbl-scroll"><table class="bmbl-detail-table"><thead><tr><th>Incasso</th><th>ID</th><th>Nominativo</th><th>Causale / competenza</th><th>Metodo</th><th>Importo</th><th>Date originali</th></tr></thead><tbody>'+
+            (''.join(audit_rows) or '<tr><td colspan="7">Nessun movimento</td></tr>')+'</tbody></table></div></section>')
     warning_parts=[]
     if unclassified:warning_parts.append(str(len(unclassified))+' movimento/i tecnici non classificati separati dagli incassi e dalle uscite ufficiali, senza conteggio aggiuntivo')
     if manual_duplicates:warning_parts.append(str(len(manual_duplicates))+' movimento/i manuale/i simili a giustificativi: possibili coincidenze da esaminare, mantenuti nel calcolo A237 senza cancellazioni')
@@ -519,11 +573,11 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
        '<select id="bmbl-period" name="mese"><option value="tutto"'+(' selected' if period=='tutto' else '')+'>Tutto lo storico</option>'
        +''.join('<option value="'+h(k)+'"'+(' selected' if period==k else '')+'>'+h(k)+'</option>'
                  for k in sorted(set([datetime.now(ZoneInfo('Europe/Rome')).strftime('%Y-%m')]+
-                                     [ym(pay_date(p)) for p in valid_pay if ym(pay_date(p))]+
+                                     [ym(pay_date(p)) for p in valid_pay if ym(pay_date(p))]+[_ledger_competence(p) for p in valid_pay if _ledger_competence(p)]+
                                      [ym(x.get('data')) for x in expenses if ym(x.get('data'))]+
                                      [ym(x['data']) for x in manual_income+manual_out if ym(x['data'])]),reverse=True))+
        '</select> <button type="submit">Mostra</button></form>'
-       +'<div class="bmbl-grid">'+header_cards+'</div>'+detail_html+cash_box+lifetime_summary
+       +'<div class="bmbl-grid">'+header_cards+'</div>'+detail_html+audit_box+cash_box+lifetime_summary
        +missing_note+'<p class="bmbl-dim">'+h(canonical_status)+
        '. I flussi bancari e contanti non attestano la giacenza effettiva del conto o della cassa.</p>'
        +warning+references+
@@ -592,8 +646,8 @@ def _bodymind_operator_named_payments(conn, question):
         if not payment_active(p) or payment_channel(p.get('metodo_pagamento'))!=method:
             continue
         if competence:
-            if m is not None and (int(p.get('mese') or 0)!=m or int(p.get('anno') or 0)!=year):continue
-            if m is None and year is not None and int(p.get('anno') or 0)!=year:continue
+            if m is not None and _ledger_competence(p)!=f'{year:04d}-{m:02d}':continue
+            if m is None and year is not None and not (_ledger_competence(p) or '').startswith(str(year)+'-'):continue
         else:
             paid_month=_ledger_month(_ledger_payment_date(p,linked))
             if m is not None and paid_month!=f'{year:04d}-{m:02d}':continue
