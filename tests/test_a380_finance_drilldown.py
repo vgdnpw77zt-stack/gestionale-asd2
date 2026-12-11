@@ -94,6 +94,25 @@ class LedgerTests(unittest.TestCase):
         self.assertIn('competenza',q['text'])
         self.assertIsNone(a._bodymind_operator_named_payments(self.c,'Chi non ha pagato con bonifico?'))
         self.assertIsNone(a._bodymind_operator_named_payments(self.c,'Registra chi ha pagato con bonifico'))
+    def test_september_competence_recovered_without_fake_cash(self):
+        page=self.html('2026-09')
+        self.assertIn('Quote registrate per competenza · 1 · 70,00 €',page)
+        self.assertIn('Competenza e incasso in mesi diversi · 1 · 70,00 €',page)
+        d=self.detail(self.html('2026-09','audit:competenza'))
+        self.assertIn('Esempio Ada',d)
+        self.assertIn('2026-10-04',d)
+        self.assertIn('2026-09',d)
+        self.assertIn('0,00 €',self.detail(self.html('2026-09','in')))
+    def test_missing_dates_visible(self):
+        self.c.execute('PRAGMA query_only=OFF')
+        self.c.execute("INSERT INTO pagamenti VALUES(7,2,50,'contanti','Quota settembre',9,2026,NULL,'pagato')")
+        self.c.execute('PRAGMA query_only=ON')
+        self.before=self.c.total_changes
+        d=self.detail(self.html('2026-09','audit:senza_data'))
+        self.assertIn('50,00 €',d);self.assertIn('Prova Bea',d)
+        self.assertIn('Data non indicata',d)
+    def test_dates_sorted_chronologically(self):
+        self.assertEqual(a._ledger_payment_date({'id':1},{1:['30/09/2026','02/10/2026']}),'02/10/2026')
     def test_invalid_filter(self):
         self.assertNotIn('id="bmbl-detail"',self.html(detail='in:invalid'))
 if __name__=='__main__':unittest.main()
