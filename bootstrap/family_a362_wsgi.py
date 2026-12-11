@@ -46,3 +46,7 @@ install_a376(app)
 # Owner mobile Home: collapsible medical certificates / dues and accounting shortcut.
 from a377_owner_home_compact import install as install_owner_compact
 install_owner_compact(app)
+
+# A379: admin-only mobile PDF/Excel roster, no database writes or schema changes.
+from a379_mobile_roster_export import install as install_a379
+install_a379(app)
