@@ -252,7 +252,7 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
         return c if c in ('contanti','bonifico','carta_pos_sumup','addebito','altro','non_classificato') else 'non_classificato'
     from urllib.parse import urlencode
     def detail_url(key,scope='periodo'):
-        return '/owner/bilanci?'+urlencode({'mese':period,'voce':key,'ambito':scope})+'#bmbl-detail'
+        return '/owner/bilanci?'+urlencode({'mese':'tutto' if scope=='storico' else period,'voce':key,'ambito':scope})+'#bmbl-detail'
     def card(title,amount,note,key,scope='periodo'):
         return ('<article class="bmbl-card"><span>'+h(title)+'</span><strong>'+money(amount)+
                 '</strong><small>'+h(note)+'</small><a class="bmbl-card-link" href="'+h(detail_url(key,scope),quote=True)+
@@ -504,6 +504,9 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
       '.bmbl-in td:nth-child(3):before,.bmbl-out td:nth-child(3):before{content:"Metodo: "}'
       '.bmbl-in td:nth-child(4):before,.bmbl-out td:nth-child(4):before{content:"Importo: "}'
       '.bmbl-out td:nth-child(5):before{content:"Dettaglio: "}'
+      '.bmbl-detail-table td:nth-child(1):before{content:"Data: "}.bmbl-detail-table td:nth-child(2):before{content:"Origine: "}'
+      '.bmbl-detail-table td:nth-child(3):before{content:"Nominativo: "}.bmbl-detail-table td:nth-child(4):before{content:"Causale: "}'
+      '.bmbl-detail-table td:nth-child(5):before{content:"Metodo: "}.bmbl-detail-table td:nth-child(6):before{content:"Importo: "}.bmbl-detail-table td:nth-child(7):before{content:"Riferimento: "}'
       '.bmbl-methods td:nth-child(1):before{content:"Metodo: "}.bmbl-methods td:nth-child(2):before{content:"N. incassi: "}'
       '.bmbl-methods td:nth-child(3):before{content:"Entrate: "}.bmbl-methods td:nth-child(4):before{content:"N. uscite: "}'
       '.bmbl-methods td:nth-child(5):before{content:"Uscite: "}.bmbl-methods td:nth-child(6):before{content:"Flusso netto: "}}'
@@ -624,7 +627,7 @@ def _bodymind_operator_named_payments(conn, question):
     reply=('Allieve che hanno pagato in '+label+period+': '+str(len(names))+
            ' nominativi, '+str(selected)+' pagamenti, totale '+euro(total)+'. '+
            ('\n'.join(lines) if lines else 'Nessuna allieva con pagamenti attivi per questo filtro.')+
-           warning+suffix)
+           warning+suffix+' Il totale riguarda i pagamenti delle atlete, non eventuali entrate manuali senza anagrafica.')
     return {'text':reply,'mode':'finance_athlete_names','cloud_ai':False,'allow_device_ai':False,
             'method':method,'period':period,'athletes_count':len(names),
             'count':selected,'amount':str(total),'names':names,
