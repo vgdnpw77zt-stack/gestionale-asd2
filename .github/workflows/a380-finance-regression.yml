@@ -1,0 +1,23 @@
+name: BodyMind A380 finance regression
+on:
+  push:
+    branches: [bodymind-a380-finance-drilldown-20261211]
+    paths:
+      - 'bootstrap/a375_uscite_nav.py'
+      - 'tests/test_a380_finance_drilldown.py'
+      - '.github/workflows/a380-finance-regression.yml'
+permissions:
+  contents: read
+jobs:
+  finance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile and run isolated synthetic SQLite regression
+        run: |
+          python -m py_compile bootstrap/a375_uscite_nav.py tests/test_a380_finance_drilldown.py
+          python tests/test_a380_finance_drilldown.py -v
