@@ -20,7 +20,7 @@ class NavigationTests(unittest.TestCase):
     def test_uscite_in_payments(self):
         page=a.nav_html(self.page,'/')
         self.assertIn('href="/pagamenti/uscite"',page)
-        self.assertIn('href="/contabilita/verifica"',page)
+        self.assertNotIn('href="/contabilita/verifica"',page)  # reconciliation is optional, in Bilanci
         self.assertIn('href="/impostazioni/sumup-libero"',page)
         self.assertLess(page.index('/pagamenti/uscite'),page.index("href='/ricevute'"))
         self.assertIn('id="bm375-shortcuts"',page)
@@ -51,7 +51,7 @@ class NavigationTests(unittest.TestCase):
             c.execute("INSERT INTO bodymind_uscite VALUES (10,'2026-11-09','Elena Mastandrea',520,'bonifico','allegato.pdf')")
             old=c.total_changes
             html=a.review_html(c)
-            self.assertIn('uscita #10',html)
+            self.assertIn('Uscita già registrata #10',html)
             self.assertIn('520,00 €',html)
             self.assertIn('Movimenti da verificare: 0',html)
             self.assertIn('Scritture tecniche abbinate: 1',html)
