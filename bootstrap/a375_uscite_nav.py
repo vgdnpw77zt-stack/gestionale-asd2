@@ -188,7 +188,37 @@ def _audit_channel_readonly(conn):
     return doc
 
 
-def owner_bilanci_html(conn, selected_month):
+def _ledger_month(raw):
+    s=str(raw or '').strip()
+    a=re.match(r'^(\d{4})[-/](0[1-9]|1[0-2])(?:[-/]|T| |$)',s)
+    if a:return a.group(1)+'-'+a.group(2)
+    b=re.match(r'^\d{2}/(0[1-9]|1[0-2])/(\d{4})(?: |$)',s)
+    return b.group(2)+'-'+b.group(1) if b else None
+
+
+def _ledger_payment_date(payment, linked):
+    dates=linked.get(int(payment['id'])) or []
+    if dates:return max(dates)
+    for field in ('data_pagamento','data_incasso','paid_at','data'):
+        if _ledger_month(payment.get(field)):return str(payment[field])
+    return None
+
+
+def _ledger_linked_dates(conn):
+    from collections import defaultdict
+    linked=defaultdict(list)
+    for row in conn.execute('SELECT pagamento_id,tipo,data FROM movimenti WHERE pagamento_id IS NOT NULL'):
+        if str(row['tipo'] or '').strip().lower() in ('entrata','incasso','income') and _ledger_month(row['data']):
+            linked[int(row['pagamento_id'])].append(str(row['data']))
+    return linked
+
+
+def _ledger_person(payment, athletes):
+    person=athletes.get(int(payment.get('tesserato_id') or 0),{})
+    return ' '.join(str(person.get(k) or '').strip() for k in ('cognome','nome')).strip() or 'Anagrafica non collegata'
+
+
+def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope='periodo'):
     """Read-only Owner view of the EXISTING payments, expenses and A253 manual ledger.
 
     Uses the real ledger dates and original payment-activity classifier. Separately
@@ -212,12 +242,7 @@ def owner_bilanci_html(conn, selected_month):
         return d.quantize(Decimal('0.01'))
     def money(raw):
         return f'{val(raw):,.2f}'.replace(',', '_').replace('.', ',').replace('_', '.')+' €'
-    def ym(raw):
-        s=str(raw or '').strip()
-        a=re.match(r'^(\d{4})[-/](0[1-9]|1[0-2])(?:[-/]|T| |$)',s)
-        if a:return a.group(1)+'-'+a.group(2)
-        b=re.match(r'^\d{2}/(0[1-9]|1[0-2])/(\d{4})(?: |$)',s)
-        return b.group(2)+'-'+b.group(1) if b else None
+    ym=_ledger_month
     def in_period(date):
         return period=='tutto' or ym(date)==period
     def fmt_date(value):
@@ -225,26 +250,23 @@ def owner_bilanci_html(conn, selected_month):
     def channel(raw):
         c=payment_channel(raw)
         return c if c in ('contanti','bonifico','carta_pos_sumup','addebito','altro','non_classificato') else 'non_classificato'
-    def card(title,amount,note):
+    from urllib.parse import urlencode
+    def detail_url(key,scope='periodo'):
+        return '/owner/bilanci?'+urlencode({'mese':period,'voce':key,'ambito':scope})+'#bmbl-detail'
+    def card(title,amount,note,key,scope='periodo'):
         return ('<article class="bmbl-card"><span>'+h(title)+'</span><strong>'+money(amount)+
-                '</strong><small>'+h(note)+'</small></article>')
+                '</strong><small>'+h(note)+'</small><a class="bmbl-card-link" href="'+h(detail_url(key,scope),quote=True)+
+                '" aria-label="'+h('Dettaglio '+title,quote=True)+'">Apri dettaglio ›</a></article>')
 
     # Original source records. SQL SELECT only; the original payment engine decides active status.
     ps=[dict(r) for r in conn.execute('SELECT * FROM pagamenti ORDER BY id DESC')]
     es=[dict(r) for r in conn.execute('SELECT * FROM bodymind_uscite ORDER BY data DESC,id DESC')]
     ms=[dict(r) for r in conn.execute('SELECT id,data,tipo,descrizione,importo,pagamento_id,auto_generato FROM movimenti ORDER BY id DESC')]
     classified=a253_methods(conn)
-    linked=defaultdict(list)
-    for m in ms:
-        if (m['pagamento_id'] is not None and
-            str(m['tipo'] or '').strip().lower() in ('entrata','incasso','income') and ym(m['data'])):
-            linked[int(m['pagamento_id'])].append(str(m['data']))
+    linked=_ledger_linked_dates(conn)
+    athletes={int(r['id']):dict(r) for r in conn.execute('SELECT id,nome,cognome FROM tesserati')}
     def pay_date(p):
-        dates=linked.get(int(p['id'])) or []
-        if dates:return max(dates)
-        for field in ('data_pagamento','data_incasso','paid_at','data'):
-            if field in p and ym(p[field]):return str(p[field])
-        return None
+        return _ledger_payment_date(p,linked)
 
     valid_pay=[p for p in ps if payment_active(p)]
     dated_pay=[p for p in valid_pay if in_period(pay_date(p))]
@@ -317,18 +339,18 @@ def owner_bilanci_html(conn, selected_month):
                       +h(str(missing_pay))+' pagamenti e '+h(str(missing_exp))+
                       ' uscite non hanno una data riconosciuta: sono comunque inclusi nei totali storici.</p>')
     header_cards=(
-        card('Entrate registrate',income,'Tutti gli incassi attivi del periodo')+
-        card('Uscite registrate',expense,'Uscite effettivamente registrate')+
-        card('Risultato del periodo',income-expense,'Entrate meno uscite: non è un saldo bancario')+
-        card('Contanti incassati',in_channels['contanti'],str(in_counts['contanti'])+' pagamenti registrati')+
-        card('Contanti usciti',out_channels['contanti'],str(out_counts['contanti'])+' uscite registrate')+
-        card('Bonifici ricevuti',in_channels['bonifico'],str(in_counts['bonifico'])+' incassi registrati')+
-        card('Bonifici in uscita',out_channels['bonifico'],str(out_counts['bonifico'])+' pagamenti registrati')+
-        card('Carta / POS / SumUp',in_channels['carta_pos_sumup'],str(in_counts['carta_pos_sumup'])+' incassi: circuito specifico non sempre distinto'))
+        card('Entrate registrate',income,'Tutti gli incassi attivi del periodo','in')+
+        card('Uscite registrate',expense,'Uscite effettivamente registrate','out')+
+        card('Risultato del periodo',income-expense,'Entrate meno uscite: non è un saldo bancario','net')+
+        card('Contanti incassati',in_channels['contanti'],str(in_counts['contanti'])+' pagamenti registrati','in:contanti')+
+        card('Contanti usciti',out_channels['contanti'],str(out_counts['contanti'])+' uscite registrate','out:contanti')+
+        card('Bonifici ricevuti',in_channels['bonifico'],str(in_counts['bonifico'])+' incassi registrati','in:bonifico')+
+        card('Bonifici in uscita',out_channels['bonifico'],str(out_counts['bonifico'])+' pagamenti registrati','out:bonifico')+
+        card('Carta / POS / SumUp',in_channels['carta_pos_sumup'],str(in_counts['carta_pos_sumup'])+' incassi: circuito specifico non sempre distinto','in:carta_pos_sumup'))
     methods_table=[]
     for key,label in [('contanti','Contanti'),('bonifico','Bonifici'),('carta_pos_sumup','Carta / POS / SumUp'),('addebito','Addebiti'),('altro','Altro'),('non_classificato','Metodo non classificato')]:
-        methods_table.append('<tr><td>'+h(label)+'</td><td>'+str(in_counts[key])+'</td><td>'+money(in_channels[key])+
-            '</td><td>'+str(out_counts[key])+'</td><td>'+money(out_channels[key])+'</td><td>'+money(in_channels[key]-out_channels[key])+'</td></tr>')
+        methods_table.append('<tr><td>'+h(label)+'</td><td>'+str(in_counts[key])+'</td><td><a href="'+h(detail_url('in:'+key),quote=True)+'">'+money(in_channels[key])+
+            '</a></td><td>'+str(out_counts[key])+'</td><td><a href="'+h(detail_url('out:'+key),quote=True)+'">'+money(out_channels[key])+'</a></td><td><a href="'+h(detail_url('net:'+key),quote=True)+'">'+money(in_channels[key]-out_channels[key])+'</a></td></tr>')
     cash_box=('<section id="bmbl-cassa"><h2>Contanti: incassi e cassa fisica</h2>'
        '<p>Pagamenti registrati in contanti: <strong>'+str(in_counts['contanti'])+' per '+money(in_channels['contanti'])+'</strong>. '
        'Uscite in contanti registrate: <strong>'+str(out_counts['contanti'])+' per '+money(out_channels['contanti'])+'</strong>.</p>'
@@ -340,23 +362,23 @@ def owner_bilanci_html(conn, selected_month):
        '<p class="bmbl-dim">Non sono state create operazioni, né spostati importi tra contanti e bonifici.</p></section>')
     def payment_rows():
         rows=[]
-        for p in dated_pay[:200]:
+        for p in dated_pay:
             rows.append('<tr><td>'+fmt_date(pay_date(p))+'</td><td>#'+str(int(p['id']))+
-                        ' · '+h(str(p.get('causale') or 'Pagamento'))+'</td><td>'+
+                        ' · '+h(_ledger_person(p,athletes))+' · '+h(str(p.get('causale') or 'Pagamento'))+'</td><td>'+
                         h(str(p.get('metodo_pagamento') or '—'))+'</td><td>'+money(p['importo'])+'</td></tr>')
-        for m in entered_man_in[:200]:
+        for m in entered_man_in:
             rows.append('<tr><td>'+fmt_date(m['data'])+'</td><td>Entrata manuale #'+str(int(m['id']))+
                         ' · '+h(str(m.get('descrizione') or ''))+'</td><td>'+
                         h(str(m.get('metodo') or '—'))+'</td><td>'+money(m['importo'])+'</td></tr>')
         return ''.join(rows)
     def expense_rows():
         rows=[]
-        for x in dated_exp[:200]:
+        for x in dated_exp:
             rows.append('<tr><td>'+fmt_date(x.get('data'))+'</td><td>'+
                        h(str(x.get('descrizione') or 'Uscita'))+'</td><td>'+
                        h(str(x.get('metodo') or '—'))+'</td><td>'+money(x['importo'])+
                        '</td><td><a href="/pagamenti/uscite?modifica='+str(int(x['id']))+'">#'+str(int(x['id']))+'</a></td></tr>')
-        for m in entered_man_out[:200]:
+        for m in entered_man_out:
             rows.append('<tr><td>'+fmt_date(m.get('data'))+'</td><td>Uscita manuale · '+
                        h(str(m.get('descrizione') or ''))+'</td><td>'+h(str(m.get('metodo') or '—'))+
                        '</td><td>'+money(m['importo'])+'</td><td>Movimento #'+str(int(m['id']))+'</td></tr>')
@@ -383,8 +405,8 @@ def owner_bilanci_html(conn, selected_month):
     misc=('addebito','altro','non_classificato')
     def misc_amount(src):return sum((src[key] for key in misc),ZERO)
     def misc_count(src):return sum(src[key] for key in misc)
-    def life_card(label, amount, count, item_name):
-        return card(label,amount,str(count)+' '+item_name+' registrati')
+    def life_card(label, amount, count, item_name,key):
+        return card(label,amount,str(count)+' '+item_name+' registrati',key,'storico')
     lifetime_summary=(
         '<section id="bmbl-total-history" aria-label="Bilancio totale storico">'
         '<h2>Bilancio totale — dall’inizio delle registrazioni</h2>'
@@ -392,23 +414,67 @@ def owner_bilanci_html(conn, selected_month):
         'Include soltanto registrazioni attive e movimenti manuali classificati, '
         'senza sommare due volte le scritture tecniche.</p>'
         '<h3>Entrate totali per metodo</h3><div class="bmbl-grid">'
-        +life_card('Contanti incassati · totale',life_in['contanti'],life_in_count['contanti'],'incassi')
-        +life_card('Bonifici incassati · totale',life_in['bonifico'],life_in_count['bonifico'],'incassi')
-        +life_card('Carta / POS / SumUp · totale',life_in['carta_pos_sumup'],life_in_count['carta_pos_sumup'],'incassi')
-        +life_card('Altri metodi · totale',misc_amount(life_in),misc_count(life_in_count),'incassi')
+        +life_card('Contanti incassati · totale',life_in['contanti'],life_in_count['contanti'],'incassi','in:contanti')
+        +life_card('Bonifici incassati · totale',life_in['bonifico'],life_in_count['bonifico'],'incassi','in:bonifico')
+        +life_card('Carta / POS / SumUp · totale',life_in['carta_pos_sumup'],life_in_count['carta_pos_sumup'],'incassi','in:carta_pos_sumup')
+        +life_card('Altri metodi · totale',misc_amount(life_in),misc_count(life_in_count),'incassi','in:misc')
         +'</div><h3>Uscite totali per metodo</h3><div class="bmbl-grid">'
-        +life_card('Bonifici in uscita · totale',life_out['bonifico'],life_out_count['bonifico'],'uscite')
-        +life_card('Contanti in uscita · totale',life_out['contanti'],life_out_count['contanti'],'uscite')
-        +life_card('Carta / POS / SumUp · uscite',life_out['carta_pos_sumup'],life_out_count['carta_pos_sumup'],'uscite')
-        +life_card('Altri metodi · uscite',misc_amount(life_out),misc_count(life_out_count),'uscite')
+        +life_card('Bonifici in uscita · totale',life_out['bonifico'],life_out_count['bonifico'],'uscite','out:bonifico')
+        +life_card('Contanti in uscita · totale',life_out['contanti'],life_out_count['contanti'],'uscite','out:contanti')
+        +life_card('Carta / POS / SumUp · uscite',life_out['carta_pos_sumup'],life_out_count['carta_pos_sumup'],'uscite','out:carta_pos_sumup')
+        +life_card('Altri metodi · uscite',misc_amount(life_out),misc_count(life_out_count),'uscite','out:misc')
         +'</div><h3>Totali complessivi</h3><div class="bmbl-grid">'
-        +card('Entrate complessive',life_income,'Tutti gli incassi attivi registrati')
-        +card('Uscite complessive',life_expense,'Tutte le uscite registrate')
-        +card('Risultato complessivo',life_income-life_expense,'Entrate meno uscite: non equivale a un saldo bancario')
+        +card('Entrate complessive',life_income,'Tutti gli incassi attivi registrati','in','storico')
+        +card('Uscite complessive',life_expense,'Tutte le uscite registrate','out','storico')
+        +card('Risultato complessivo',life_income-life_expense,'Entrate meno uscite: non equivale a un saldo bancario','net','storico')
         +'</div><p class="bmbl-dim">Gli incassi Carta/POS/SumUp sono una categoria aggregata; '
         'non attribuiamo l’intera cifra al solo circuito SumUp. '
         'Il contante incassato non certifica la giacenza fisica: eventuali versamenti e '
         'trasferimenti tra cassa e banca richiedono verifica separata.</p></section>')
+    # Drill-down: reuse the very same included rows and classifier as the card.
+    detail_html=''
+    detail_parts=str(selected_detail or '').split(':',1)
+    direction=detail_parts[0]
+    detail_channel=detail_parts[1] if len(detail_parts)==2 else ''
+    if direction in ('in','out','net') and detail_channel in ('',*in_channels,'misc'):
+        historical=selected_scope=='storico'
+        pays=valid_pay if historical else dated_pay
+        manual_i=manual_income if historical else entered_man_in
+        exp=expenses if historical else dated_exp
+        manual_o=distinct_manual_out if historical else entered_man_out
+        def match(method):
+            return not detail_channel or (method in misc if detail_channel=='misc' else method==detail_channel)
+        rows=[]
+        def record(kind,source,record,date,method,person,reason,reference):
+            if not match(method):return
+            amount=val(record.get('importo'))
+            rows.append((str(date or ''),kind,amount,
+                '<tr><td>'+fmt_date(date)+'</td><td>'+h(kind)+' · '+h(source)+' #'+str(int(record['id']))+'</td><td>'+h(person)+
+                '</td><td>'+h(str(reason or '—'))+'</td><td>'+h(method)+'</td><td>'+money(amount)+'</td><td>'+reference+'</td></tr>'))
+        if direction in ('in','net'):
+            for p in pays:
+                competence=(str(p.get('mese') or '')+'/'+str(p.get('anno') or '')) if p.get('mese') and p.get('anno') else '—'
+                record('Entrata','Pagamento',p,pay_date(p),inflow_method(p),_ledger_person(p,athletes),
+                    str(p.get('causale') or 'Pagamento')+' · competenza '+competence,'ID #'+str(int(p['id'])))
+            for m in manual_i:
+                record('Entrata','Movimento manuale',m,m.get('data'),inflow_method(m),'—',m.get('descrizione'),'ID #'+str(int(m['id'])))
+        if direction in ('out','net'):
+            for x in exp:
+                record('Uscita','Uscita documentata',x,x.get('data'),outflow_method(x),'—',x.get('descrizione'),
+                    '<a href="/pagamenti/uscite?modifica='+str(int(x['id']))+'">Apri uscita e giustificativo</a>')
+            for m in manual_o:
+                record('Uscita','Movimento manuale',m,m.get('data'),outflow_method(m),'—',m.get('descrizione'),'ID #'+str(int(m['id'])))
+        rows.sort(key=lambda x:x[0],reverse=True)
+        detail_in=sum((x[2] for x in rows if x[1]=='Entrata'),ZERO)
+        detail_out=sum((x[2] for x in rows if x[1]=='Uscita'),ZERO)
+        detail_total=detail_in if direction=='in' else detail_out if direction=='out' else detail_in-detail_out
+        detail_html=('<section id="bmbl-detail"><h2>Dettaglio '+h({'in':'entrate','out':'uscite','net':'risultato netto'}[direction])+
+           ' · '+h('Tutto lo storico' if historical else period)+' · '+h(detail_channel or 'tutti i metodi')+'</h2>'+
+           '<p><strong>'+money(detail_total)+'</strong> · '+str(len(rows))+' registrazioni</p>'+
+           '<p>Entrate '+money(detail_in)+' · Uscite '+money(detail_out)+'</p>'+
+           '<div class="bmbl-scroll"><table class="bmbl-detail-table"><thead><tr><th>Data</th><th>Origine</th><th>Nominativo</th><th>Causale / competenza</th><th>Metodo</th><th>Importo</th><th>Riferimento</th></tr></thead><tbody>'+
+           (''.join(x[3] for x in rows) or '<tr><td colspan="7">Nessun movimento</td></tr>')+
+           '</tbody></table></div><p><a href="/owner/bilanci?mese='+h(period)+'">Chiudi dettaglio</a></p></section>')
     warning_parts=[]
     if unclassified:warning_parts.append(str(len(unclassified))+' movimento/i tecnici non classificati separati dagli incassi e dalle uscite ufficiali, senza conteggio aggiuntivo')
     if manual_duplicates:warning_parts.append(str(len(manual_duplicates))+' movimento/i manuale/i simili a giustificativi: possibili coincidenze da esaminare, mantenuti nel calcolo A237 senza cancellazioni')
@@ -420,8 +486,8 @@ def owner_bilanci_html(conn, selected_month):
       '<style>.bmbl{max-width:1080px;margin:18px auto 100px;padding:12px;color:#ecf5ff;box-sizing:border-box}'
       '.bmbl *{box-sizing:border-box}.bmbl h1,.bmbl h2,.bmbl h3{color:#fff}.bmbl a{color:#bef0ff}'
       '.bmbl .bmbl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:20px 0}'
-      '.bmbl-card{border:1px solid #537b94;background:#19364e;border-radius:14px;padding:18px;min-width:0}'
-      '.bmbl-card span,.bmbl-card small{display:block;color:#cbdfea}.bmbl-card strong{display:block;font-size:clamp(20px,3vw,26px);margin:8px 0;overflow-wrap:anywhere}'
+      '.bmbl-card{position:relative;border:1px solid #537b94;background:#19364e;border-radius:14px;padding:18px;min-width:0}'
+      '.bmbl-card-link{display:block;margin-top:10px;font-weight:700}.bmbl-card-link:after{content:"";position:absolute;inset:0}.bmbl-card:focus-within{outline:2px solid #bef0ff}.bmbl-card span,.bmbl-card small{display:block;color:#cbdfea}.bmbl-card strong{display:block;font-size:clamp(20px,3vw,26px);margin:8px 0;overflow-wrap:anywhere}'
       '.bmbl section{background:#0f283d;border:1px solid #456983;border-radius:14px;margin:16px 0;padding:16px}'
       '.bmbl table{border-collapse:collapse;width:100%}.bmbl td,.bmbl th{text-align:left;vertical-align:top;border-bottom:1px solid #35546c;padding:10px;overflow-wrap:anywhere}'
       '.bmbl .bmbl-scroll{overflow-x:auto}.bmbl .bmbl-scroll table{min-width:640px}'
@@ -454,7 +520,7 @@ def owner_bilanci_html(conn, selected_month):
                                      [ym(x.get('data')) for x in expenses if ym(x.get('data'))]+
                                      [ym(x['data']) for x in manual_income+manual_out if ym(x['data'])]),reverse=True))+
        '</select> <button type="submit">Mostra</button></form>'
-       +'<div class="bmbl-grid">'+header_cards+'</div>'+cash_box+lifetime_summary
+       +'<div class="bmbl-grid">'+header_cards+'</div>'+detail_html+cash_box+lifetime_summary
        +missing_note+'<p class="bmbl-dim">'+h(canonical_status)+
        '. I flussi bancari e contanti non attestano la giacenza effettiva del conto o della cassa.</p>'
        +warning+references+
@@ -491,9 +557,9 @@ def _bodymind_operator_named_payments(conn, question):
     normal=' '.join(normal.split())
     if not raw or not re.search(r'\b(chi|quali|quale|elenca\w*|lista|mostra\w*|nominativ\w*|alliev\w*|atlet\w*|ragazz\w*)\b',normal):
         return None
-    if not re.search(r'\b(pagat\w*|incassat\w*|versat\w*|pagament\w*)\b',normal):
+    if not re.search(r'\b(pagat\w*|incassat\w*|versat\w*|pagament\w*|bonific\w*|contant\w*)\b',normal):
         return None
-    if (re.search(r'\b(non|mancant\w*|insolut\w*|da\s+pagare|non\s+ancora)\b',normal)
+    if (re.search(r'\b(non\s+(?:ha|hanno|pagat\w*|ancora)|mancant\w*|insolut\w*|da\s+pagare)\b',normal)
             or re.search(r'\b(registra\w*|modifica\w*|elimina\w*|annulla\w*|rimborsa\w*|sposta\w*)\b',normal)):
         return None
     if re.search(r'\b(contant\w*|cash)\b',normal):
@@ -510,8 +576,9 @@ def _bodymind_operator_named_payments(conn, question):
     m=next((v for name,v in months.items() if re.search(r'\b'+name+r'\b',normal)),None)
     year_match=re.search(r'\b(20\d{2})\b',normal)
     year=int(year_match.group(1)) if year_match else (datetime.now(ZoneInfo('Europe/Rome')).year if m else None)
-    # Month requests refer to the quota's competence (pagamenti.mese / anno),
-    # as in the existing deterministic A259 operator facts engine.
+    # Default to actual cash date like Bilanci; explicit competence requests retain the quota filter.
+    competence=bool(re.search(r'\b(competenza|mensilit\w*|quota\s+(?:di|del))\b',normal))
+    linked=_ledger_linked_dates(conn)
     athletes={int(r['id']):dict(r) for r in conn.execute('SELECT id,nome,cognome FROM tesserati')}
     payments=[dict(r) for r in conn.execute('SELECT * FROM pagamenti ORDER BY id DESC')]
     sums=defaultdict(lambda:Decimal('0.00'))
@@ -521,10 +588,13 @@ def _bodymind_operator_named_payments(conn, question):
     for p in payments:
         if not payment_active(p) or payment_channel(p.get('metodo_pagamento'))!=method:
             continue
-        if m is not None and (int(p.get('mese') or 0)!=m or int(p.get('anno') or 0)!=year):
-            continue
-        if m is None and year is not None and int(p.get('anno') or 0)!=year:
-            continue
+        if competence:
+            if m is not None and (int(p.get('mese') or 0)!=m or int(p.get('anno') or 0)!=year):continue
+            if m is None and year is not None and int(p.get('anno') or 0)!=year:continue
+        else:
+            paid_month=_ledger_month(_ledger_payment_date(p,linked))
+            if m is not None and paid_month!=f'{year:04d}-{m:02d}':continue
+            if m is None and year is not None and (not paid_month or not paid_month.startswith(str(year)+'-')):continue
         amount=Decimal(str(p.get('importo') or 0))
         if not amount.is_finite() or amount<=0:
             raise ValueError('Importo pagamento non valido')
@@ -546,7 +616,7 @@ def _bodymind_operator_named_payments(conn, question):
         lines.append(fullname+' — '+euro(sums[tid])+' ('+str(counts[tid])+
                      (' pagamento)' if counts[tid]==1 else ' pagamenti)'))
         names.append({'id':tid,'name':fullname,'payments':counts[tid],'amount':str(sums[tid])})
-    period=(' · quota '+str(m).zfill(2)+'/'+str(year) if m is not None else
+    period=((' · competenza ' if competence else ' · incasso effettivo ')+str(m).zfill(2)+'/'+str(year) if m is not None else
             ' · anno '+str(year) if year is not None else ' · tutto lo storico')
     warning=(' '+str(len(orphans))+' pagamenti senza anagrafica collegata: ID '+', '.join(str(k) for k in orphans[:20])+'.') if orphans else ''
     suffix=(' La categoria Carta/POS/SumUp è aggregata: il metodo non prova che ogni pagamento sia transitato dal solo SumUp.'
@@ -559,7 +629,7 @@ def _bodymind_operator_named_payments(conn, question):
             'method':method,'period':period,'athletes_count':len(names),
             'count':selected,'amount':str(total),'names':names,
             'links':[{'label':'Pagamenti','href':'/pagamenti'},
-                     {'label':'Bilanci','href':'/owner/bilanci'}]}
+                     {'label':'Bilanci: dettaglio','href':'/owner/bilanci?mese='+((str(year)+'-'+str(m).zfill(2)) if m is not None else 'tutto')+'&voce=in:'+method+'#bmbl-detail'}]}
 
 
 def install(app):
@@ -621,7 +691,7 @@ def install(app):
         try:
             conn=db()
             conn.execute('PRAGMA query_only=ON')
-            page=owner_bilanci_html(conn,request.args.get('mese',''))
+            page=owner_bilanci_html(conn,request.args.get('mese',''),request.args.get('voce',''),request.args.get('ambito','periodo'))
         except Exception as exc:
             # Never invent balances and never disrupt other management routes.
             invalid=True
@@ -679,7 +749,7 @@ def install(app):
         payload=request.get_json(silent=True) or {}
         if not isinstance(payload,dict):
             return None
-        question=str(payload.get('message') or '')
+        question=str(payload.get('message') or payload.get('question') or payload.get('text') or '')
         # Quickly reject unrelated prompts without querying the database.
         if not any(token in question.casefold() for token in ('contant','cash','bonific','sumup','carta','pos')):
             return None
