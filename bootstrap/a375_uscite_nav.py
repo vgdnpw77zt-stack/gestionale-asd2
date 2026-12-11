@@ -637,7 +637,7 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
                 '<article class="bmbl-ledger-entry" data-record-id="'+str(int(record['id']))+'"><div class="bmbl-ledger-head"><strong>'+h(person if person!='—' else str(reason or source))+
                 '</strong><strong>'+money(amount)+'</strong></div><div>'+fmt_date(date)+' · '+h(method)+'</div><div>'+h(str(reason or '—'))+
                 '</div><small>'+h(kind)+' · '+h(source)+' #'+str(int(record['id']))+' · '+reference+'</small></article>', 
-                int(record.get('tesserato_id') or 0) if source=='Pagamento' else 0,
+                int(record.get('tesserato_id') or 0) if source=='Pagamento' and int(record.get('tesserato_id') or 0) in athletes else 0,
                 str(reason or '').casefold()))
         if direction in ('in','net'):
             for p in pays:
@@ -665,7 +665,7 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
            ' · '+h('Tutto lo storico' if historical else period)+' · '+h(detail_channel or 'tutti i metodi')+'</h2>'+
            '<p><strong>'+money(detail_total)+'</strong> · '+str(len(rows))+' registrazioni</p>'+
            '<p>Entrate '+money(detail_in)+' · Uscite '+money(detail_out)+'</p>'+
-           +count_note+'<p class="bmbl-dim">Elenco completo: tutte le registrazioni sono visibili senza paginazione.</p>'+
+           count_note+'<p class="bmbl-dim">Elenco completo: tutte le registrazioni sono visibili senza paginazione.</p>'+
            '<div class="bmbl-ledger-list">'+(''.join(x[3] for x in rows) or '<p>Nessun movimento</p>')+
            '</div><p><a href="/owner/bilanci?mese='+h(period)+'">Chiudi dettaglio</a></p></section>')
     # Keep cash-date and quota competence visibly separate. Historical records
