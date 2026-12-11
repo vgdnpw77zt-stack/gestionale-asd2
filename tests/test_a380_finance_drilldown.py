@@ -1,0 +1,99 @@
+"""A380 financial drill-down and date semantics, synthetic SQLite only."""
+import importlib.util
+import re
+import sqlite3
+import sys
+import types
+import unittest
+from pathlib import Path
+from decimal import Decimal
+
+flask=types.ModuleType('flask')
+for key in ('request','redirect','make_response'):setattr(flask,key,None)
+sys.modules.setdefault('flask',flask)
+asd=types.ModuleType('asd_app');asd.__path__=[]
+sys.modules['asd_app']=asd
+truth=types.ModuleType('asd_app.bodymind_a237_finance_truth')
+truth.payment_active=lambda row: row['stato']=='pagato'
+truth.payment_channel=lambda raw:raw if raw in ('contanti','bonifico','carta_pos_sumup','addebito','altro') else 'non_classificato'
+truth.snapshot=lambda: {'entrate':'295.00','uscite':'700.00'}
+sys.modules[truth.__name__]=truth
+manual=types.ModuleType('asd_app.bodymind_a253_manual')
+manual.methods=lambda conn:{8:'contanti'}
+sys.modules[manual.__name__]=manual
+src=Path(__file__).parents[1]/'bootstrap'/'a375_uscite_nav.py'
+spec=importlib.util.spec_from_file_location('bm380',src)
+a=importlib.util.module_from_spec(spec);spec.loader.exec_module(a)
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        c=sqlite3.connect(':memory:');c.row_factory=sqlite3.Row
+        c.executescript("""
+        CREATE TABLE tesserati(id INTEGER PRIMARY KEY,nome TEXT,cognome TEXT);
+        CREATE TABLE pagamenti(id INTEGER PRIMARY KEY,tesserato_id INTEGER,importo NUMERIC,metodo_pagamento TEXT,causale TEXT,mese INTEGER,anno INTEGER,data_pagamento TEXT,stato TEXT);
+        CREATE TABLE bodymind_uscite(id INTEGER PRIMARY KEY,data TEXT,descrizione TEXT,importo NUMERIC,metodo TEXT,allegato_nome TEXT);
+        CREATE TABLE movimenti(id INTEGER PRIMARY KEY,data TEXT,tipo TEXT,descrizione TEXT,importo NUMERIC,pagamento_id INTEGER,auto_generato INTEGER);
+        INSERT INTO tesserati VALUES(1,'Ada','Esempio'),(2,'Bea','Prova'),(3,'Celia','Altro');
+        INSERT INTO pagamenti VALUES
+          (1,1,70,'bonifico','Mensilità settembre',9,2026,'2026-10-04','pagato'),
+          (2,2,50,'contanti','Iscrizione ottobre',10,2026,'2026-10-09','pagato'),
+          (3,3,90,'bonifico','Mensilità novembre',11,2026,'2026-11-03','pagato'),
+          (4,1,70,'bonifico','Annullato',10,2026,'2026-10-05','annullato'),
+          (5,99,60,'bonifico','Senza anagrafica',10,2026,'2026-10-06','pagato');
+        INSERT INTO bodymind_uscite VALUES(1,'2026-10-06','Spazi palestra',700,'bonifico','prova.pdf');
+        INSERT INTO movimenti VALUES(1,'2026-10-04','entrata','Tecnico',70,1,1),
+          (2,'2026-10-04','entrata','Tecnico duplicato',70,1,1),
+          (8,'2026-10-05','entrata','Entrata manuale',25,NULL,0),
+          (9,'2026-10-06','uscita','Tecnico non classificato',700,NULL,0);
+        """)
+        c.execute('PRAGMA query_only=ON')
+        self.c=c;self.before=c.total_changes
+    def tearDown(self):
+        self.assertEqual(self.c.total_changes,self.before)
+        self.c.close()
+    def html(self,month='2026-10',detail='',scope='periodo'):
+        return a.owner_bilanci_html(self.c,month,detail,scope)
+    def detail(self,html):
+        return re.search(r'<section id="bmbl-detail".*?</section>',html,re.S).group(0)
+    def test_every_card_and_history_stable(self):
+        oct=self.html()
+        nov=self.html('2026-11')
+        self.assertEqual(oct.count('class="bmbl-card-link"'),19)
+        pattern=r'<section id="bmbl-total-history".*?</section>'
+        self.assertEqual(re.search(pattern,oct,re.S).group(0),re.search(pattern,nov,re.S).group(0))
+    def test_bank_detail_exact_names_and_total(self):
+        d=self.detail(self.html(detail='in:bonifico'))
+        self.assertIn('130,00 €',d);self.assertIn('2 registrazioni',d)
+        self.assertIn('Esempio Ada',d);self.assertIn('Anagrafica non collegata',d)
+        self.assertNotIn('Altro Celia',d);self.assertNotIn('Annullato',d)
+        self.assertIn('competenza 9/2026',d)
+    def test_cash_manual_and_documented_expenses(self):
+        cash=self.detail(self.html(detail='in:contanti'))
+        self.assertIn('75,00 €',cash);self.assertIn('Prova Bea',cash)
+        self.assertIn('Entrata manuale',cash)
+        out=self.detail(self.html(detail='out'))
+        self.assertIn('700,00 €',out);self.assertIn('1 registrazioni',out)
+        self.assertIn('/pagamenti/uscite?modifica=1',out)
+        self.assertNotIn('Tecnico non classificato',out)
+    def test_net_and_historical(self):
+        net=self.detail(self.html(detail='net'))
+        self.assertIn('-495,00 €',net)
+        hist=self.detail(self.html('2026-11','in:bonifico','storico'))
+        self.assertIn('220,00 €',hist);self.assertIn('Altro Celia',hist)
+        self.assertIn('3 registrazioni',hist)
+    def test_operator_cash_date_and_competence(self):
+        op=a._bodymind_operator_named_payments(self.c,'Chi ha pagato con bonifico a ottobre 2026?')
+        self.assertEqual(Decimal(op['amount']),Decimal('130'))
+        self.assertEqual(op['count'],2)
+        self.assertEqual(op['athletes_count'],1)
+        self.assertEqual(op['names'][0]['name'],'Ada Esempio')
+        self.assertIn('incasso effettivo',op['text'])
+        self.assertIn('voce=in:bonifico',op['links'][1]['href'])
+        q=a._bodymind_operator_named_payments(self.c,'Chi ha pagato la mensilità di settembre 2026 con bonifico?')
+        self.assertEqual(Decimal(q['amount']),Decimal('70'))
+        self.assertIn('competenza',q['text'])
+        self.assertIsNone(a._bodymind_operator_named_payments(self.c,'Chi non ha pagato con bonifico?'))
+        self.assertIsNone(a._bodymind_operator_named_payments(self.c,'Registra chi ha pagato con bonifico'))
+    def test_invalid_filter(self):
+        self.assertNotIn('id="bmbl-detail"',self.html(detail='in:invalid'))
+if __name__=='__main__':unittest.main()
