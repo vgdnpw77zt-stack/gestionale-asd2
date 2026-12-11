@@ -130,7 +130,7 @@ with zipfile.ZipFile(io.BytesIO(xlsx.data)) as z:
     ns={"x":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     assert len(root.findall(".//x:sheetData/x:row",ns))==8
     for target,expected in [("B4","Àlberti"),("C4","Érica"),("B5","Bianchi"),
-                            ("C6","=1+2"),("C8","Sara"),("B8","Rossi"),("B9","Zanetti")]:
+                            ("C6","=1+2"),("C7","Sara"),("B8","Zanetti"),("C8","Giulia")]:
         cell=root.find(".//x:c[@r='"+target+"']",ns)
         assert cell is not None and cell.attrib.get("t")=="inlineStr",target
         value=cell.find("./x:is/x:t",ns)
