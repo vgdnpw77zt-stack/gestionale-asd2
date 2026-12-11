@@ -237,6 +237,43 @@ def _ledger_person(payment, athletes):
     return ' '.join(str(person.get(k) or '').strip() for k in ('cognome','nome')).strip() or 'Anagrafica non collegata'
 
 
+def ledger_audit_csv(conn):
+    """Authenticated owner download; no persistence or external logging."""
+    import csv
+    import io
+    from asd_app.bodymind_a237_finance_truth import payment_active,payment_channel
+    from asd_app.bodymind_a253_manual import methods
+    output=io.StringIO(newline='')
+    writer=csv.writer(output,delimiter=';')
+    writer.writerow(['Registro','ID','Stato contabile','Data incasso / movimento','Competenza','Nominativo','Causale','Metodo originale','Canale','Importo','Pagamento collegato','Date prima nota','Data originale pagamento','Giustificativo presente'])
+    def clean(value):
+        if value is None:return ''
+        if isinstance(value,str):
+            if value.lstrip().startswith(('=','+','-','@','\t','\r','\n')):return "'"+value
+            return value
+        return value
+    def emit(*values):
+        writer.writerow([clean(v) for v in values])
+    def amount(value):
+        return str(Decimal(str(value or 0)).quantize(Decimal('0.01'))).replace('.',',')
+    athletes={int(r['id']):dict(r) for r in conn.execute('SELECT id,nome,cognome FROM tesserati')}
+    linked=_ledger_linked_dates(conn)
+    for row in conn.execute('SELECT * FROM pagamenti ORDER BY id'):
+        p=dict(row);method=p.get('metodo_pagamento',p.get('metodo'))
+        emit('Pagamento',p['id'],'Attivo' if payment_active(p) else 'Non attivo',_ledger_payment_date(p,linked),
+            _ledger_competence(p),_ledger_person(p,athletes),p.get('causale'),method,payment_channel(method),amount(p.get('importo')),
+            '',', '.join(linked.get(int(p['id']),[])),' · '.join(k+': '+str(p[k]) for k in ('data_pagamento','data_incasso','paid_at','data') if p.get(k)),'')
+    for row in conn.execute('SELECT * FROM bodymind_uscite ORDER BY id'):
+        p=dict(row);method=p.get('metodo')
+        emit('Uscita',p['id'],'Registrata',p.get('data'),'','',p.get('descrizione'),method,payment_channel(method),amount(p.get('importo')),'','','','Sì' if p.get('allegato_nome') else 'No')
+    mapped=methods(conn)
+    for row in conn.execute('SELECT * FROM movimenti ORDER BY id'):
+        p=dict(row);method=mapped.get(int(p['id']))
+        status='Collegato: non sommare' if p.get('pagamento_id') is not None else 'Tecnico: non sommare' if int(p.get('auto_generato') or 0) else 'Manuale classificato' if int(p['id']) in mapped else 'Non classificato: verificare'
+        emit('Prima nota '+str(p.get('tipo') or ''),p['id'],status,p.get('data'),'','',p.get('descrizione'),method,payment_channel(method),amount(p.get('importo')),p.get('pagamento_id'),'','','')
+    return '\ufeff'+output.getvalue()
+
+
 def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope='periodo'):
     """Read-only Owner view of the EXISTING payments, expenses and A253 manual ledger.
 
@@ -514,7 +551,7 @@ def owner_bilanci_html(conn, selected_month, selected_detail='', selected_scope=
         '<p>'+audit_link('date_diverse',shifted_pay,'Competenza e incasso in mesi diversi')+'</p>'
         '<p>'+audit_link('date_conflitto',conflicting_pay,'Pagamenti con più date contabili discordanti')+'</p>'
         '<p>Le registrazioni senza data restano nello storico; quelle senza competenza sono visibili per data di incasso. Nessuna data viene inventata o modificata.</p>'
-        '<p><a href="/contabilita/verifica">Controllo movimenti tecnici e giustificativi</a></p></section>')
+        '<p><a href="/contabilita/verifica">Controllo movimenti tecnici e giustificativi</a> · <a href="/owner/bilanci/verifica.csv">Scarica registro di verifica completo (CSV / Excel)</a></p></section>')
     audit_groups={'competenza':('Quote per competenza',competence_pay),'senza_data':('Pagamenti senza data riconosciuta',relevant_undated),
                   'date_diverse':('Competenza e incasso differenti',shifted_pay),'date_conflitto':('Date contabili discordanti',conflicting_pay)}
     if direction=='audit' and detail_channel in audit_groups:
@@ -768,6 +805,27 @@ def install(app):
         res.headers['Vary']='Cookie'
         res.headers['X-BodyMind-Bilanci']='READONLY-20261111'
         return res
+
+    @app.get('/owner/bilanci/verifica.csv',endpoint='bm_owner_finance_audit_csv')
+    @admin_required
+    def owner_finance_audit_csv():
+        from flask import Response,abort
+        if not auth() or not has_role('admin'):abort(403)
+        conn=None
+        try:
+            conn=db()
+            conn.execute('PRAGMA query_only=ON')
+            data=ledger_audit_csv(conn)
+        except Exception as exc:
+            print('BODYMIND A381 AUDIT EXPORT WARNING: '+type(exc).__name__,flush=True)
+            return 'Registro non disponibile: nessun dato è stato modificato.',503
+        finally:
+            if conn is not None:conn.close()
+        response=Response(data,mimetype='text/csv')
+        response.headers['Content-Disposition']='attachment; filename="bodymind-verifica-contabile.csv"'
+        response.headers['Cache-Control']='private, no-store, max-age=0'
+        response.headers['Vary']='Cookie'
+        return response
 
     @app.get(CHECK,endpoint='bm375_manual_check')
     @admin_required
