@@ -123,6 +123,22 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(any(x['Registro']=='Uscita' and x['Giustificativo presente']=='Sì' for x in rows))
         self.assertTrue(any(x['Stato contabile']=='Non classificato: verificare' for x in rows))
         self.assertTrue(any(x['Stato contabile']=='Collegato: non sommare' for x in rows))
+    def test_strong_unique_expense_match(self):
+        movement={'id':5,'tipo':'uscita','data':'09/11/2026','importo':520,'descrizione':'Compenso Testpersona'}
+        expense={'id':10,'data':'2026-11-09','importo':520,'descrizione':'Testpersona compenso','metodo':'bonifico'}
+        self.assertEqual(a._expense_mirror_matches([movement],[expense]),{5:expense})
+        self.assertEqual(a._expense_mirror_matches([movement],[dict(expense,descrizione='Altra persona')]),{})
+        self.assertEqual(a._expense_mirror_matches([movement],[expense,dict(expense,id=11)]),{})
+        self.assertEqual(a._expense_mirror_matches([movement,dict(movement,id=6)],[expense]),{})
+    def test_monthly_diagnostic(self):
+        d=a._monthly_finance_diagnostic(self.c)
+        oct=d['mesi']['2026-10']
+        self.assertEqual(oct['entrate']['bonifico'],'130.00')
+        self.assertEqual(oct['entrate']['contanti'],'75.00')
+        self.assertEqual(oct['competenza_altra_incassata']['bonifico'],'70.00')
+        self.assertEqual(oct['uscite']['bonifico'],'700.00')
+        self.assertEqual(d['abbinamenti_forti'],0)
+        self.assertNotIn('Ada',str(d))
     def test_invalid_filter(self):
         self.assertNotIn('id="bmbl-detail"',self.html(detail='in:invalid'))
 if __name__=='__main__':unittest.main()
