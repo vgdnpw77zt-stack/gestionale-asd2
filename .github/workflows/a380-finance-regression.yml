@@ -5,6 +5,7 @@ on:
     paths:
       - 'bootstrap/a375_uscite_nav.py'
       - 'tests/test_a380_finance_drilldown.py'
+      - 'tests/test_a375_uscite_nav.py'
       - '.github/workflows/a380-finance-regression.yml'
 permissions:
   contents: read
@@ -21,3 +22,4 @@ jobs:
         run: |
           python -m py_compile bootstrap/a375_uscite_nav.py tests/test_a380_finance_drilldown.py
           python tests/test_a380_finance_drilldown.py -v
+          python tests/test_a375_uscite_nav.py -v
